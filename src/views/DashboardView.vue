@@ -1,12 +1,15 @@
 <script setup lang="ts">
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
+import { useTradesStore } from '@/stores/trades'
 
 const auth = useAuthStore()
 const router = useRouter()
+const trades = useTradesStore()
 
 async function handleSignOut() {
   await auth.signOut()
+  trades.clear()
   router.push({ name: 'login' })
 }
 </script>
