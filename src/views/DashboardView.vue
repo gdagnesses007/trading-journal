@@ -29,6 +29,11 @@ async function handleSignOut() {
       </div>
     </header>
 
-    <p class="text-slate-300">Aquí irán tus estadísticas y trades 📈</p>
+    <RouterLink
+      :to="{ name: 'trades' }"
+      class="inline-block rounded-lg bg-emerald-600 hover:bg-emerald-500 px-4 py-2 font-semibold"
+    >
+      Ver mis trades
+    </RouterLink>
   </div>
 </template>
