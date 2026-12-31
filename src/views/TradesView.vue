@@ -2,6 +2,8 @@
 import { onMounted } from 'vue'
 import { useTradesStore } from '@/stores/trades'
 import { fmt, fmtDate } from '@/utils/format'
+import { checklistProgress } from '@/utils/checklist'
+import type { TradeChecklistItem } from '@/types/trade'
 
 const store = useTradesStore()
 
@@ -17,6 +19,12 @@ function tone(n: number | null) {
   if (n > 0) return 'text-emerald-400'
   if (n < 0) return 'text-red-400'
   return 'text-slate-300'
+}
+
+function rules(items: TradeChecklistItem[] | null) {
+  const { done, total } = checklistProgress(items)
+  if (total === 0) return { label: '—', cls: 'text-slate-400' }
+  return { label: `${done}/${total}`, cls: done === total ? 'text-emerald-400' : 'text-amber-300' }
 }
 </script>
 
@@ -50,6 +58,8 @@ function tone(n: number | null) {
           <tr>
             <th class="px-4 py-3">Apertura</th>
             <th class="px-4 py-3">Símbolo</th>
+            <th class="px-4 py-3">Estrategia</th>
+            <th class="px-4 py-3 text-right">Reglas</th>
             <th class="px-4 py-3">Dir.</th>
             <th class="px-4 py-3 text-right">Entrada</th>
             <th class="px-4 py-3 text-right">Salida</th>
@@ -69,6 +79,10 @@ function tone(n: number | null) {
           >
             <td class="px-4 py-3 whitespace-nowrap">{{ fmtDate(t.opened_at) }}</td>
             <td class="px-4 py-3 font-semibold">{{ t.symbol }}</td>
+            <td class="px-4 py-3">{{ t.setup ?? '—' }}</td>
+            <td class="px-4 py-3 text-right font-semibold" :class="rules(t.checklist).cls">
+              {{ rules(t.checklist).label }}
+            </td>
             <td
               class="px-4 py-3"
               :class="t.direction === 'long' ? 'text-emerald-400' : 'text-red-400'"

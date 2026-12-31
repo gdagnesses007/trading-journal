@@ -1,5 +1,10 @@
 export type Direction = 'long' | 'short'
 
+export interface TradeChecklistItem {
+  text: string
+  checked: boolean
+}
+
 export interface Trade {
   id: string
   user_id: string
@@ -24,6 +29,8 @@ export interface Trade {
   risk_percent: number | null
   planned_rr: number | null
   point_value: number
+  strategy_id: string | null
+  checklist: TradeChecklistItem[] | null
   created_at: string
 }
 

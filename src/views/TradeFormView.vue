@@ -4,13 +4,16 @@ import { useRoute, useRouter } from 'vue-router'
 import { useTradesStore } from '@/stores/trades'
 import { calculateTrade } from '@/utils/tradeCalc'
 import { fmt, fromLocalInput, parseNum, toLocalInput } from '@/utils/format'
-import type { Direction, TradeInsert } from '@/types/trade'
+import { useStrategiesStore } from '@/stores/strategies'
+import { checklistProgress } from '@/utils/checklist'
+import type { Direction, TradeChecklistItem, TradeInsert } from '@/types/trade'
 
 type TradePayload = Omit<TradeInsert, 'screenshot_url'>
 
 const route = useRoute()
 const router = useRouter()
 const store = useTradesStore()
+const strategiesStore = useStrategiesStore()
 
 const editingId = computed(() => (route.params.id as string | undefined) ?? null)
 const isEdit = computed(() => editingId.value !== null)
@@ -21,6 +24,7 @@ const saving = ref(false)
 const submitted = ref(false)
 
 const form = reactive({
+  strategyId: '',
   symbol: '',
   direction: 'long' as Direction,
   openedAt: toLocalInput(new Date().toISOString()),
@@ -40,6 +44,20 @@ const form = reactive({
   emotion: '',
   notes: '',
 })
+
+const checklist = ref<TradeChecklistItem[]>([])
+const progress = computed(() => checklistProgress(checklist.value))
+const selectedStrategy = computed(
+  () => strategiesStore.strategies.find((s) => s.id === form.strategyId) ?? null,
+)
+
+// Al elegir otra estrategia, el checklist se reinicia con sus pasos, todos sin marcar
+function onStrategyChange(event: Event) {
+  const id = (event.target as HTMLSelectElement).value
+  form.strategyId = id
+  const s = strategiesStore.strategies.find((x) => x.id === id)
+  checklist.value = s ? s.checklist.map((text) => ({ text, checked: false })) : []
+}
 
 const emotions = [
   'Calmado',
@@ -126,7 +144,10 @@ const formErrors = computed(() => {
 })
 
 onMounted(async () => {
-  if (store.trades.length === 0) await store.fetchTrades()
+  await Promise.all([
+    store.trades.length === 0 ? store.fetchTrades() : null,
+    strategiesStore.strategies.length === 0 ? strategiesStore.fetchStrategies() : null,
+  ])
 
   if (isEdit.value) {
     const t = store.trades.find((x) => x.id === editingId.value)
@@ -134,6 +155,8 @@ onMounted(async () => {
       notFound.value = true
     } else {
       form.symbol = t.symbol
+      form.strategyId = t.strategy_id ?? ''
+      checklist.value = (t.checklist ?? []).map((i) => ({ ...i }))
       form.direction = t.direction
       form.openedAt = toLocalInput(t.opened_at)
       form.closedAt = toLocalInput(t.closed_at)
@@ -183,7 +206,9 @@ async function handleSubmit() {
     r_multiple: c.rMultiple,
     opened_at: openedAt,
     closed_at: closedAt,
-    setup: form.setup.trim() || null,
+    setup: selectedStrategy.value?.name ?? (form.setup.trim() || null),
+    strategy_id: form.strategyId || null,
+    checklist: checklist.value.length ? checklist.value : null,
     emotion: form.emotion || null,
     notes: form.notes.trim() || null,
     account_balance: parseNum(form.accountBalance),
@@ -285,6 +310,72 @@ async function handleSubmit() {
               />
             </div>
           </div>
+        </section>
+
+        <!-- Estrategia y checklist -->
+        <section class="rounded-xl bg-slate-800 p-5 space-y-4">
+          <div class="flex items-center justify-between">
+            <h2 class="font-semibold">Estrategia y checklist</h2>
+            <span
+              v-if="checklist.length"
+              class="text-sm font-semibold"
+              :class="progress.done === progress.total ? 'text-emerald-400' : 'text-amber-300'"
+            >
+              {{ progress.done }}/{{ progress.total }} reglas
+            </span>
+          </div>
+
+          <div>
+            <label for="strategy" :class="labelClass">Estrategia</label>
+            <select
+              id="strategy"
+              :value="form.strategyId"
+              :class="inputClass"
+              @change="onStrategyChange"
+            >
+              <option value="">Sin estrategia</option>
+              <option v-for="s in strategiesStore.strategies" :key="s.id" :value="s.id">
+                {{ s.name }}
+              </option>
+            </select>
+            <p v-if="strategiesStore.strategies.length === 0" class="mt-1 text-xs text-slate-400">
+              Aún no tienes estrategias.
+              <RouterLink
+                :to="{ name: 'strategy-new' }"
+                class="text-emerald-400 hover:text-emerald-300"
+              >
+                Crea una
+              </RouterLink>
+              (perderás lo escrito en este formulario).
+            </p>
+          </div>
+
+          <div v-if="!form.strategyId">
+            <label for="setup" :class="labelClass">Setup (texto libre)</label>
+            <input id="setup" v-model="form.setup" type="text" :class="inputClass" />
+          </div>
+
+          <ul v-if="checklist.length" class="space-y-2">
+            <li v-for="(item, i) in checklist" :key="i">
+              <label
+                class="flex items-start gap-3 cursor-pointer rounded-lg bg-slate-700/50 px-3 py-2"
+              >
+                <input
+                  v-model="item.checked"
+                  type="checkbox"
+                  class="mt-1 h-4 w-4 accent-emerald-500"
+                />
+                <span :class="item.checked ? 'text-white' : 'text-slate-300'">{{ item.text }}</span>
+              </label>
+            </li>
+          </ul>
+
+          <p
+            v-if="checklist.length && progress.done < progress.total"
+            class="text-xs text-amber-300"
+          >
+            Hay reglas sin cumplir. Puedes guardar igual: queda registrado para tu análisis.
+          </p>
         </section>
 
         <!-- Precios -->
@@ -422,18 +513,12 @@ async function handleSubmit() {
         <!-- Contexto -->
         <section class="rounded-xl bg-slate-800 p-5 space-y-4">
           <h2 class="font-semibold">Contexto</h2>
-          <div class="grid gap-4 sm:grid-cols-2">
-            <div>
-              <label for="setup" :class="labelClass">Setup / estrategia</label>
-              <input id="setup" v-model="form.setup" type="text" :class="inputClass" />
-            </div>
-            <div>
-              <label for="emotion" :class="labelClass">Emoción</label>
-              <select id="emotion" v-model="form.emotion" :class="inputClass">
-                <option value="">—</option>
-                <option v-for="e in emotions" :key="e" :value="e">{{ e }}</option>
-              </select>
-            </div>
+          <div>
+            <label for="emotion" :class="labelClass">Emoción</label>
+            <select id="emotion" v-model="form.emotion" :class="inputClass">
+              <option value="">—</option>
+              <option v-for="e in emotions" :key="e" :value="e">{{ e }}</option>
+            </select>
           </div>
           <div>
             <label for="notes" :class="labelClass">Notas</label>

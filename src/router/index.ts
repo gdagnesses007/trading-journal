@@ -42,6 +42,24 @@ const router = createRouter({
       component: () => import('@/views/TradeFormView.vue'),
       meta: { requiresAuth: true },
     },
+    {
+      path: '/strategies',
+      name: 'strategies',
+      component: () => import('@/views/StrategiesView.vue'),
+      meta: { requiresAuth: true },
+    },
+    {
+      path: '/strategies/new',
+      name: 'strategy-new',
+      component: () => import('@/views/StrategyFormView.vue'),
+      meta: { requiresAuth: true },
+    },
+    {
+      path: '/strategies/:id/edit',
+      name: 'strategy-edit',
+      component: () => import('@/views/StrategyFormView.vue'),
+      meta: { requiresAuth: true },
+    },
     { path: '/:pathMatch(.*)*', redirect: '/' },
   ],
 })
