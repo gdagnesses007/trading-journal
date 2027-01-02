@@ -1,25 +1,64 @@
 <script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { useTradesStore } from '@/stores/trades'
 import { useStrategiesStore } from '@/stores/strategies'
+import StatCard from '@/components/StatCard.vue'
+import BreakdownTable from '@/components/BreakdownTable.vue'
+import EquityChart from '@/components/EquityChart.vue'
+import { complianceStats, equityCurve, filterTrades, groupStats, summarize } from '@/utils/stats'
+import { fmt, fmtPF, toneClass } from '@/utils/format'
 
 const auth = useAuthStore()
+const tradesStore = useTradesStore()
+const strategiesStore = useStrategiesStore()
 const router = useRouter()
-const trades = useTradesStore()
-const strategies = useStrategiesStore()
+
+const periods = [
+  { label: 'Todo', days: null },
+  { label: '7 días', days: 7 },
+  { label: '30 días', days: 30 },
+  { label: '90 días', days: 90 },
+  { label: '1 año', days: 365 },
+]
+const periodDays = ref<number | null>(null)
+const symbol = ref('')
+
+onMounted(() => {
+  if (tradesStore.trades.length === 0) tradesStore.fetchTrades()
+})
+
+const symbols = computed(() => [...new Set(tradesStore.trades.map((t) => t.symbol))].sort())
+
+const filtered = computed(() =>
+  filterTrades(tradesStore.trades, { days: periodDays.value, symbol: symbol.value || null }),
+)
+const summary = computed(() => summarize(filtered.value))
+const curve = computed(() => equityCurve(filtered.value))
+const openCount = computed(() => filtered.value.filter((t) => t.exit_price === null).length)
+const byStrategy = computed(() =>
+  groupStats(filtered.value, (t) => t.setup?.trim() || 'Sin estrategia'),
+)
+const byEmotion = computed(() => groupStats(filtered.value, (t) => t.emotion || 'Sin registrar'))
+const compliance = computed(() => complianceStats(filtered.value))
+
+const pfTone = computed(() => {
+  const pf = summary.value.profitFactor
+  return pf === null ? 'text-white' : toneClass(pf - 1)
+})
 
 async function handleSignOut() {
   await auth.signOut()
-  trades.clear()
-  strategies.clear()
+  tradesStore.clear()
+  strategiesStore.clear()
   router.push({ name: 'login' })
 }
 </script>
 
 <template>
   <div class="min-h-screen bg-slate-900 text-white p-6">
-    <header class="flex items-center justify-between mb-8">
+    <header class="flex flex-wrap items-center justify-between gap-4 mb-6">
       <h1 class="text-2xl font-bold">Dashboard</h1>
       <div class="flex items-center gap-4">
         <span class="text-sm text-slate-400">{{ auth.user?.email }}</span>
@@ -32,19 +71,154 @@ async function handleSignOut() {
       </div>
     </header>
 
-    <div class="flex gap-3">
+    <div class="flex flex-wrap gap-3 mb-6">
+      <RouterLink
+        :to="{ name: 'trade-new' }"
+        class="rounded-lg bg-emerald-600 hover:bg-emerald-500 px-4 py-2 font-semibold"
+      >
+        + Nuevo trade
+      </RouterLink>
       <RouterLink
         :to="{ name: 'trades' }"
-        class="inline-block rounded-lg bg-emerald-600 hover:bg-emerald-500 px-4 py-2 font-semibold"
+        class="rounded-lg bg-slate-700 hover:bg-slate-600 px-4 py-2 font-semibold"
       >
-        Ver mis trades
+        Mis trades
       </RouterLink>
       <RouterLink
         :to="{ name: 'strategies' }"
-        class="inline-block rounded-lg bg-slate-700 hover:bg-slate-600 px-4 py-2 font-semibold"
+        class="rounded-lg bg-slate-700 hover:bg-slate-600 px-4 py-2 font-semibold"
       >
         Mis estrategias
       </RouterLink>
     </div>
+
+    <!-- Filtros -->
+    <div class="flex flex-wrap items-center gap-3 mb-6">
+      <div class="flex gap-1 rounded-lg bg-slate-800 p-1">
+        <button
+          v-for="p in periods"
+          :key="p.label"
+          type="button"
+          class="rounded-md px-3 py-1 text-sm transition"
+          :class="
+            periodDays === p.days ? 'bg-emerald-600 text-white' : 'text-slate-300 hover:text-white'
+          "
+          @click="periodDays = p.days"
+        >
+          {{ p.label }}
+        </button>
+      </div>
+      <select
+        v-model="symbol"
+        aria-label="Filtrar por símbolo"
+        class="rounded-lg bg-slate-800 text-white px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-emerald-500"
+      >
+        <option value="">Todos los símbolos</option>
+        <option v-for="s in symbols" :key="s" :value="s">{{ s }}</option>
+      </select>
+    </div>
+
+    <p v-if="tradesStore.error" class="mb-4 text-sm text-red-400">{{ tradesStore.error }}</p>
+    <p v-if="tradesStore.loading" class="text-slate-400">Cargando...</p>
+
+    <p v-else-if="summary.count === 0" class="text-slate-400">
+      No hay trades cerrados en este periodo. Cierra un trade (añadiendo su precio de salida) para
+      ver tus estadísticas.
+    </p>
+
+    <template v-else>
+      <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 mb-6">
+        <StatCard
+          label="Trades cerrados"
+          :value="String(summary.count)"
+          :hint="`${openCount} abiertos`"
+        />
+        <StatCard
+          label="PnL neto"
+          :value="fmt(summary.netPnl)"
+          :value-class="toneClass(summary.netPnl)"
+          hint="Después de comisiones"
+        />
+        <StatCard
+          label="Win rate"
+          :value="summary.winRate === null ? '—' : fmt(summary.winRate, 1) + '%'"
+          :hint="`${summary.wins} G · ${summary.losses} P · ${summary.breakeven} BE`"
+        />
+        <StatCard
+          label="Profit factor"
+          :value="fmtPF(summary.profitFactor)"
+          :value-class="pfTone"
+          hint="Ganancia bruta / pérdida bruta"
+        />
+        <StatCard
+          label="R promedio"
+          :value="summary.avgR === null ? '—' : fmt(summary.avgR) + 'R'"
+          :value-class="toneClass(summary.avgR)"
+          :hint="`R total: ${fmt(summary.totalR)}`"
+        />
+        <StatCard
+          label="Expectativa"
+          :value="fmt(summary.expectancy)"
+          :value-class="toneClass(summary.expectancy)"
+          hint="Promedio por trade"
+        />
+        <StatCard
+          label="Drawdown máx."
+          :value="fmt(summary.maxDrawdown)"
+          :value-class="summary.maxDrawdown > 0 ? 'text-red-400' : undefined"
+          hint="Sobre el PnL acumulado"
+        />
+        <StatCard
+          label="Ratio G/P"
+          :value="fmt(summary.payoff)"
+          hint="Ganancia prom. / pérdida prom."
+        />
+        <StatCard
+          label="Ganancia / pérdida prom."
+          :value="`${fmt(summary.avgWin)} / ${fmt(summary.avgLoss)}`"
+        />
+        <StatCard
+          label="Mejor trade"
+          :value="fmt(summary.best)"
+          :value-class="toneClass(summary.best)"
+        />
+        <StatCard
+          label="Peor trade"
+          :value="fmt(summary.worst)"
+          :value-class="toneClass(summary.worst)"
+        />
+        <StatCard
+          label="Rachas"
+          :value="`${summary.maxWinStreak} / ${summary.maxLossStreak}`"
+          hint="Máx. ganadora / perdedora"
+        />
+      </div>
+
+      <section class="rounded-xl bg-slate-800 p-5 mb-6">
+        <h2 class="font-semibold mb-4">Curva de equity (PnL acumulado)</h2>
+        <EquityChart :points="curve" />
+      </section>
+
+      <div class="grid gap-6 lg:grid-cols-2">
+        <BreakdownTable title="Por estrategia" :rows="byStrategy" />
+        <BreakdownTable title="Por emoción" :rows="byEmotion" />
+        <div class="lg:col-span-2">
+          <BreakdownTable
+            title="Cumplimiento del checklist"
+            :rows="compliance.rows"
+            :note="
+              compliance.withoutChecklist > 0
+                ? `${compliance.withoutChecklist} trades sin checklist no se incluyen aquí.`
+                : undefined
+            "
+          />
+        </div>
+      </div>
+
+      <p class="mt-6 text-xs text-slate-500">
+        Con pocos trades por grupo, los porcentajes engañan: fíjate siempre en la columna Trades
+        antes de sacar conclusiones.
+      </p>
+    </template>
   </div>
 </template>

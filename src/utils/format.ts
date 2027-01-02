@@ -29,3 +29,13 @@ export function fmtDate(iso: string | null): string {
   if (!iso) return '—'
   return new Date(iso).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' })
 }
+
+export function fmtPF(n: number | null): string {
+  if (n === null) return '—'
+  return n === Infinity ? '∞' : fmt(n)
+}
+
+export function toneClass(n: number | null | undefined): string {
+  if (n === null || n === undefined || n === 0) return 'text-white'
+  return n > 0 ? 'text-emerald-400' : 'text-red-400'
+}
