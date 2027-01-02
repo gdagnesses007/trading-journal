@@ -7,7 +7,18 @@ import { useStrategiesStore } from '@/stores/strategies'
 import StatCard from '@/components/StatCard.vue'
 import BreakdownTable from '@/components/BreakdownTable.vue'
 import EquityChart from '@/components/EquityChart.vue'
-import { complianceStats, equityCurve, filterTrades, groupStats, summarize } from '@/utils/stats'
+import {
+  closedTrades,
+  complianceStats,
+  equityCurve,
+  excursionStats,
+  filterTrades,
+  groupStats,
+  groupStatsMulti,
+  summarize,
+} from '@/utils/stats'
+import { EXIT_LABELS } from '@/constants/trade'
+import { durationMinutes, formatDuration, sessionOf, weekdayOf } from '@/utils/tradeTime'
 import { fmt, fmtPF, toneClass } from '@/utils/format'
 
 const auth = useAuthStore()
@@ -42,6 +53,35 @@ const byStrategy = computed(() =>
 )
 const byEmotion = computed(() => groupStats(filtered.value, (t) => t.emotion || 'Sin registrar'))
 const compliance = computed(() => complianceStats(filtered.value))
+
+const bySession = computed(() => groupStats(filtered.value, (t) => sessionOf(t.opened_at)))
+const byWeekday = computed(() => groupStats(filtered.value, (t) => weekdayOf(t.opened_at)))
+const byExitReason = computed(() =>
+  groupStats(filtered.value, (t) => (t.exit_reason ? EXIT_LABELS[t.exit_reason] : 'Sin registrar')),
+)
+const byPlan = computed(() =>
+  groupStats(filtered.value, (t) =>
+    t.followed_plan === null
+      ? 'Sin registrar'
+      : t.followed_plan
+        ? 'Siguió el plan'
+        : 'No siguió el plan',
+  ),
+)
+const byMistake = computed(() => groupStatsMulti(filtered.value, (t) => t.mistakes ?? []))
+const byQuality = computed(() =>
+  groupStats(filtered.value, (t) => (t.setup_quality ? `${t.setup_quality} / 5` : 'Sin registrar')),
+)
+const excursion = computed(() => excursionStats(filtered.value))
+
+const avgDuration = computed(() => {
+  const mins = closedTrades(filtered.value)
+    .map((t) => durationMinutes(t.opened_at, t.closed_at))
+    .filter((m): m is number => m !== null)
+  return mins.length ? Math.round(mins.reduce((a, b) => a + b, 0) / mins.length) : null
+})
+
+const rFmt = (n: number | null) => (n === null ? '—' : fmt(n) + 'R')
 
 const pfTone = computed(() => {
   const pf = summary.value.profitFactor
@@ -192,6 +232,7 @@ async function handleSignOut() {
           :value="`${summary.maxWinStreak} / ${summary.maxLossStreak}`"
           hint="Máx. ganadora / perdedora"
         />
+        <StatCard label="Duración promedio" :value="formatDuration(avgDuration)" />
       </div>
 
       <section class="rounded-xl bg-slate-800 p-5 mb-6">
@@ -213,6 +254,49 @@ async function handleSignOut() {
             "
           />
         </div>
+      </div>
+
+      <section v-if="excursion.count > 0" class="mt-6">
+        <h2 class="font-semibold mb-3">MAE / MFE</h2>
+        <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          <StatCard label="Trades con MAE/MFE" :value="String(excursion.count)" />
+          <StatCard
+            label="MAE prom. (ganadores)"
+            :value="rFmt(excursion.avgMaeWinnersR)"
+            hint="Cuánto aguantan en contra"
+          />
+          <StatCard
+            label="MFE prom. (perdedores)"
+            :value="rFmt(excursion.avgMfeLosersR)"
+            hint="Cuánto llegaron a ir a favor"
+          />
+          <StatCard
+            label="Captura del MFE"
+            :value="excursion.avgCapture === null ? '—' : fmt(excursion.avgCapture, 0) + '%'"
+            hint="En ganadores"
+          />
+        </div>
+        <p class="mt-2 text-xs text-slate-500">
+          El R solo se calcula en trades con stop loss. Necesitas bastantes trades antes de mover SL
+          o TP por estos números.
+        </p>
+      </section>
+
+      <div class="grid gap-6 lg:grid-cols-2 mt-6">
+        <BreakdownTable
+          title="Por sesión"
+          :rows="bySession"
+          note="Aproximada, según la hora UTC de apertura."
+        />
+        <BreakdownTable title="Por día de la semana" :rows="byWeekday" />
+        <BreakdownTable title="Por motivo de salida" :rows="byExitReason" />
+        <BreakdownTable title="Seguir el plan" :rows="byPlan" />
+        <BreakdownTable
+          title="Por errores cometidos"
+          :rows="byMistake"
+          note="Un trade con varios errores cuenta en cada uno."
+        />
+        <BreakdownTable title="Por calidad del setup" :rows="byQuality" />
       </div>
 
       <p class="mt-6 text-xs text-slate-500">

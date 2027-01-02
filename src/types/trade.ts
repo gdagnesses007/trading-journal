@@ -1,4 +1,5 @@
 export type Direction = 'long' | 'short'
+export type ExitReason = 'tp' | 'sl' | 'breakeven' | 'manual' | 'time' | 'other'
 
 export interface TradeChecklistItem {
   text: string
@@ -31,6 +32,14 @@ export interface Trade {
   point_value: number
   strategy_id: string | null
   checklist: TradeChecklistItem[] | null
+  mae_price: number | null
+  mfe_price: number | null
+  exit_reason: ExitReason | null
+  followed_plan: boolean | null
+  mistakes: string[] | null
+  setup_quality: number | null
+  timeframe: string | null
+  review: string | null
   created_at: string
 }
 

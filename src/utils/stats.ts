@@ -1,5 +1,6 @@
 import type { Trade } from '@/types/trade'
 import { checklistProgress } from '@/utils/checklist'
+import { calculateExcursions } from '@/utils/excursions'
 
 export type ClosedTrade = Trade & { pnl: number }
 
@@ -154,12 +155,18 @@ function toRow(label: string, list: ClosedTrade[]): GroupRow {
 
 // Agrupa los trades cerrados con la clave que tú elijas (estrategia, emoción, símbolo...)
 export function groupStats(trades: Trade[], keyFn: (t: Trade) => string): GroupRow[] {
+  return groupStatsMulti(trades, (t) => [keyFn(t)])
+}
+
+// Igual, pero un trade puede pertenecer a varios grupos (por ejemplo, etiquetas de error)
+export function groupStatsMulti(trades: Trade[], keysFn: (t: Trade) => string[]): GroupRow[] {
   const groups = new Map<string, ClosedTrade[]>()
   for (const t of closedTrades(trades)) {
-    const key = keyFn(t)
-    const list = groups.get(key)
-    if (list) list.push(t)
-    else groups.set(key, [t])
+    for (const key of new Set(keysFn(t))) {
+      const list = groups.get(key)
+      if (list) list.push(t)
+      else groups.set(key, [t])
+    }
   }
   return [...groups.entries()]
     .map(([label, list]) => toRow(label, list))
@@ -198,4 +205,49 @@ export function filterTrades(
     if (cutoff !== null && time(t) < cutoff) return false
     return true
   })
+}
+
+export interface ExcursionSummary {
+  count: number // trades cerrados con MAE o MFE registrado
+  avgMaeWinnersR: number | null // cuánto aguantan en contra tus ganadores
+  avgMfeLosersR: number | null // cuánto llegaron a ir a favor tus perdedores
+  avgMfeR: number | null
+  avgCapture: number | null // % del MFE cobrado, solo en ganadores
+}
+
+export function excursionStats(trades: Trade[]): ExcursionSummary {
+  const maeWinners: number[] = []
+  const mfeLosers: number[] = []
+  const mfeAll: number[] = []
+  const captures: number[] = []
+  let count = 0
+
+  for (const t of closedTrades(trades)) {
+    if (t.mae_price === null && t.mfe_price === null) continue
+    count += 1
+
+    const e = calculateExcursions({
+      direction: t.direction,
+      entryPrice: t.entry_price,
+      exitPrice: t.exit_price,
+      stopLoss: t.stop_loss,
+      size: t.size,
+      pointValue: t.point_value,
+      maePrice: t.mae_price,
+      mfePrice: t.mfe_price,
+    })
+
+    if (t.pnl > 0 && e.maeR !== null) maeWinners.push(e.maeR)
+    if (t.pnl < 0 && e.mfeR !== null) mfeLosers.push(e.mfeR)
+    if (e.mfeR !== null) mfeAll.push(e.mfeR)
+    if (t.pnl > 0 && e.capture !== null) captures.push(e.capture)
+  }
+
+  return {
+    count,
+    avgMaeWinnersR: mean(maeWinners),
+    avgMfeLosersR: mean(mfeLosers),
+    avgMfeR: mean(mfeAll),
+    avgCapture: mean(captures),
+  }
 }

@@ -6,7 +6,9 @@ import { calculateTrade } from '@/utils/tradeCalc'
 import { fmt, fromLocalInput, parseNum, toLocalInput } from '@/utils/format'
 import { useStrategiesStore } from '@/stores/strategies'
 import { checklistProgress } from '@/utils/checklist'
-import type { Direction, TradeChecklistItem, TradeInsert } from '@/types/trade'
+import type { Direction, ExitReason, TradeChecklistItem, TradeInsert } from '@/types/trade'
+import { calculateExcursions } from '@/utils/excursions'
+import { EXIT_REASONS, MISTAKES, TIMEFRAMES } from '@/constants/trade'
 
 type TradePayload = Omit<TradeInsert, 'screenshot_url'>
 
@@ -43,8 +45,16 @@ const form = reactive({
   setup: '',
   emotion: '',
   notes: '',
+  timeframe: '',
+  maePrice: '',
+  mfePrice: '',
+  exitReason: '' as ExitReason | '',
+  followedPlan: '' as '' | 'yes' | 'no',
+  setupQuality: '',
+  review: '',
 })
 
+const mistakes = ref<string[]>([])
 const checklist = ref<TradeChecklistItem[]>([])
 const progress = computed(() => checklistProgress(checklist.value))
 const selectedStrategy = computed(
@@ -121,6 +131,35 @@ const rows = computed<Row[]>(() => {
   ]
 })
 
+const exc = computed(() => {
+  const entry = parseNum(form.entry)
+  if (entry === null) return null
+  return calculateExcursions({
+    direction: form.direction,
+    entryPrice: entry,
+    exitPrice: parseNum(form.exit),
+    stopLoss: calc.value?.stopLoss ?? null,
+    size: calc.value?.size ?? null,
+    pointValue: parseNum(form.pointValue),
+    maePrice: parseNum(form.maePrice),
+    mfePrice: parseNum(form.mfePrice),
+  })
+})
+
+const excRows = computed<Row[]>(() => {
+  const e = exc.value
+  if (!e) return []
+  const withR = (d: number, r: number | null) =>
+    `${fmt(d, 8)}${r !== null ? ' · ' + fmt(r) + 'R' : ''}`
+  const out: Row[] = []
+  if (e.maeDistance !== null)
+    out.push({ label: 'MAE (en contra)', value: withR(e.maeDistance, e.maeR) })
+  if (e.mfeDistance !== null)
+    out.push({ label: 'MFE (a favor)', value: withR(e.mfeDistance, e.mfeR) })
+  if (e.capture !== null) out.push({ label: 'Captura del MFE', value: fmt(e.capture, 0) + '%' })
+  return out
+})
+
 // Errores que impiden guardar (se muestran al intentar guardar)
 const formErrors = computed(() => {
   const errs: string[] = []
@@ -171,6 +210,14 @@ onMounted(async () => {
       form.setup = t.setup ?? ''
       form.emotion = t.emotion ?? ''
       form.notes = t.notes ?? ''
+      form.timeframe = t.timeframe ?? ''
+      form.maePrice = t.mae_price?.toString() ?? ''
+      form.mfePrice = t.mfe_price?.toString() ?? ''
+      form.exitReason = t.exit_reason ?? ''
+      form.followedPlan = t.followed_plan === null ? '' : t.followed_plan ? 'yes' : 'no'
+      form.setupQuality = t.setup_quality?.toString() ?? ''
+      form.review = t.review ?? ''
+      mistakes.value = [...(t.mistakes ?? [])]
       // riskValue y plannedRR se dejan vacíos: se recalculan desde tamaño + SL + TP
     }
   } else {
@@ -216,6 +263,14 @@ async function handleSubmit() {
     risk_percent: c.riskPercent,
     planned_rr: c.plannedRR,
     point_value: parseNum(form.pointValue) ?? 1,
+    timeframe: form.timeframe || null,
+    mae_price: parseNum(form.maePrice),
+    mfe_price: parseNum(form.mfePrice),
+    exit_reason: form.exitReason || null,
+    followed_plan: form.followedPlan === '' ? null : form.followedPlan === 'yes',
+    mistakes: mistakes.value.length ? mistakes.value : null,
+    setup_quality: parseNum(form.setupQuality),
+    review: form.review.trim() || null,
   }
 
   saving.value = true
@@ -308,6 +363,13 @@ async function handleSubmit() {
                 type="datetime-local"
                 :class="inputClass"
               />
+            </div>
+            <div>
+              <label for="timeframe" :class="labelClass">Temporalidad</label>
+              <select id="timeframe" v-model="form.timeframe" :class="inputClass">
+                <option value="">—</option>
+                <option v-for="tf in TIMEFRAMES" :key="tf" :value="tf">{{ tf }}</option>
+              </select>
             </div>
           </div>
         </section>
@@ -510,19 +572,96 @@ async function handleSubmit() {
           </div>
         </section>
 
+        <!-- Resultado y excursiones -->
+        <section class="rounded-xl bg-slate-800 p-5 space-y-4">
+          <h2 class="font-semibold">Resultado y excursiones</h2>
+          <p class="text-xs text-slate-400">
+            MAE: el peor precio que tocó el mercado mientras el trade estuvo abierto. MFE: el mejor.
+            Se leen directo del gráfico. Con el SL y el tamaño calculo la distancia, el R y cuánto
+            del recorrido cobraste.
+          </p>
+          <div class="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label for="maePrice" :class="labelClass">MAE (peor precio)</label>
+              <input
+                id="maePrice"
+                v-model="form.maePrice"
+                type="text"
+                inputmode="decimal"
+                :class="inputClass"
+              />
+            </div>
+            <div>
+              <label for="mfePrice" :class="labelClass">MFE (mejor precio)</label>
+              <input
+                id="mfePrice"
+                v-model="form.mfePrice"
+                type="text"
+                inputmode="decimal"
+                :class="inputClass"
+              />
+            </div>
+            <div>
+              <label for="exitReason" :class="labelClass">Motivo de salida</label>
+              <select id="exitReason" v-model="form.exitReason" :class="inputClass">
+                <option value="">—</option>
+                <option v-for="r in EXIT_REASONS" :key="r.value" :value="r.value">
+                  {{ r.label }}
+                </option>
+              </select>
+            </div>
+          </div>
+        </section>
+
         <!-- Contexto -->
         <section class="rounded-xl bg-slate-800 p-5 space-y-4">
-          <h2 class="font-semibold">Contexto</h2>
-          <div>
-            <label for="emotion" :class="labelClass">Emoción</label>
-            <select id="emotion" v-model="form.emotion" :class="inputClass">
-              <option value="">—</option>
-              <option v-for="e in emotions" :key="e" :value="e">{{ e }}</option>
-            </select>
+          <h2 class="font-semibold">Contexto y revisión</h2>
+          <div class="grid gap-4 sm:grid-cols-3">
+            <div>
+              <label for="emotion" :class="labelClass">Emoción</label>
+              <select id="emotion" v-model="form.emotion" :class="inputClass">
+                <option value="">—</option>
+                <option v-for="e in emotions" :key="e" :value="e">{{ e }}</option>
+              </select>
+            </div>
+            <div>
+              <label for="setupQuality" :class="labelClass">Calidad del setup</label>
+              <select id="setupQuality" v-model="form.setupQuality" :class="inputClass">
+                <option value="">—</option>
+                <option v-for="n in 5" :key="n" :value="String(n)">{{ n }} / 5</option>
+              </select>
+            </div>
+            <div>
+              <label for="followedPlan" :class="labelClass">¿Seguí el plan?</label>
+              <select id="followedPlan" v-model="form.followedPlan" :class="inputClass">
+                <option value="">—</option>
+                <option value="yes">Sí</option>
+                <option value="no">No</option>
+              </select>
+            </div>
           </div>
+
+          <div>
+            <span :class="labelClass">Errores cometidos</span>
+            <div class="flex flex-wrap gap-2">
+              <label v-for="m in MISTAKES" :key="m" class="cursor-pointer">
+                <input v-model="mistakes" type="checkbox" :value="m" class="peer sr-only" />
+                <span
+                  class="inline-block rounded-full bg-slate-700 px-3 py-1 text-sm text-slate-300 peer-checked:bg-red-600 peer-checked:text-white peer-focus-visible:ring-2 peer-focus-visible:ring-emerald-500"
+                >
+                  {{ m }}
+                </span>
+              </label>
+            </div>
+          </div>
+
           <div>
             <label for="notes" :class="labelClass">Notas</label>
-            <textarea id="notes" v-model="form.notes" rows="4" :class="inputClass"></textarea>
+            <textarea id="notes" v-model="form.notes" rows="3" :class="inputClass"></textarea>
+          </div>
+          <div>
+            <label for="review" :class="labelClass">Revisión posterior (qué aprendí)</label>
+            <textarea id="review" v-model="form.review" rows="3" :class="inputClass"></textarea>
           </div>
         </section>
       </div>
@@ -548,6 +687,16 @@ async function handleSubmit() {
             </dd>
           </div>
         </dl>
+
+        <dl v-if="excRows.length" class="space-y-2 text-sm border-t border-slate-700 pt-3">
+          <div v-for="r in excRows" :key="r.label" class="flex justify-between gap-4">
+            <dt class="text-slate-400">{{ r.label }}</dt>
+            <dd class="font-semibold">{{ r.value }}</dd>
+          </div>
+        </dl>
+        <ul v-if="exc && exc.warnings.length" class="text-xs text-amber-300 space-y-1">
+          <li v-for="w in exc.warnings" :key="w">⚠ {{ w }}</li>
+        </ul>
 
         <ul v-if="calc && calc.warnings.length" class="text-xs text-amber-300 space-y-1">
           <li v-for="w in calc.warnings" :key="w">⚠ {{ w }}</li>

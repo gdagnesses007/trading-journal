@@ -1,6 +1,14 @@
 import { describe, it, expect } from 'vitest'
 import type { Trade } from '@/types/trade'
-import { complianceStats, equityCurve, filterTrades, groupStats, summarize } from '../stats'
+import {
+  complianceStats,
+  equityCurve,
+  excursionStats,
+  filterTrades,
+  groupStats,
+  groupStatsMulti,
+  summarize,
+} from '../stats'
 
 let seq = 0
 function trade(pnl: number | null, extra: Partial<Trade> = {}): Trade {
@@ -33,6 +41,14 @@ function trade(pnl: number | null, extra: Partial<Trade> = {}): Trade {
     strategy_id: null,
     checklist: null,
     created_at: '2026-01-01T00:00:00Z',
+    mae_price: null,
+    mfe_price: null,
+    exit_reason: null,
+    followed_plan: null,
+    mistakes: null,
+    setup_quality: null,
+    timeframe: null,
+    review: null,
     ...extra,
   }
 }
@@ -152,5 +168,33 @@ describe('filterTrades', () => {
     expect(filterTrades([a, b], { days: 7, symbol: null }, now)).toEqual([a])
     expect(filterTrades([a, b], { days: null, symbol: null }, now)).toHaveLength(2)
     expect(filterTrades([a, b], { days: null, symbol: 'BBB' }, now)).toEqual([b])
+  })
+})
+
+describe('groupStatsMulti', () => {
+  it('un trade cuenta en cada una de sus etiquetas', () => {
+    const rows = groupStatsMulti(
+      [trade(100, { mistakes: ['A', 'B'] }), trade(-50, { mistakes: ['A'] }), trade(10)],
+      (t) => t.mistakes ?? [],
+    )
+    expect(rows.map((r) => r.label)).toEqual(['A', 'B'])
+    expect(rows[0]).toMatchObject({ count: 2, netPnl: 50 })
+    expect(rows[1]).toMatchObject({ count: 1, netPnl: 100 })
+  })
+})
+
+describe('excursionStats', () => {
+  it('resume MAE de ganadores, MFE de perdedores y captura', () => {
+    const base = { stop_loss: 95, size: 10 }
+    const s = excursionStats([
+      trade(60, { ...base, exit_price: 106, mae_price: 97, mfe_price: 110 }),
+      trade(-50, { ...base, exit_price: 95, mae_price: 95, mfe_price: 102 }),
+      trade(10), // sin MAE/MFE: no cuenta
+    ])
+    expect(s.count).toBe(2)
+    expect(s.avgMaeWinnersR).toBeCloseTo(0.6, 5)
+    expect(s.avgMfeLosersR).toBeCloseTo(0.4, 5)
+    expect(s.avgMfeR).toBeCloseTo(1.2, 5)
+    expect(s.avgCapture).toBe(60)
   })
 })
